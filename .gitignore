@@ -1,0 +1,46 @@
+# Sensitive data — never commit
+*.csv
+*.tsv
+*.parquet
+*.xlsx
+*.xls
+*.feather
+*.pkl
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.sqlite
+*.db
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+*.pfx
+*.crt
+*.p12
+credentials*
+secrets*
+*.tar
+*.tar.gz
+*.zip
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Node
+node_modules/

@@ -1,0 +1,16 @@
+{
+  "_comment": "Minimal example. Merge the 'hooks' block into your own ~/.claude/settings.json; do not overwrite the file. Replace the absolute path with your own.",
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/<you>/.claude/hooks/append_session_history.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

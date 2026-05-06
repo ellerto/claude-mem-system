@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# mem — memory wiki helper for the tiered memory at ../
+# Goal: token-efficient retrieval (return matching lines, not whole files)
+# Inspired by Karpathy's LLM Wiki: ingest / query / lint operations.
+set -euo pipefail
+
+MEM_DIR="${MEM_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+cd "$MEM_DIR"
+
+usage() {
+  cat <<'EOF'
+mem — memory wiki helper
+
+  mem grep <pattern> [type]   ripgrep memory; type ∈ {projects,shared,feedback,details}
+  mem show <name>             cat first file matching *<name>*.md (excluding bin/)
+  mem ls   [type]             list memories with their description from frontmatter
+  mem stale [days]            files mtime > N days (default 90)
+  mem orphans                 files not linked from any other memory file
+  mem links                   broken markdown cross-links
+  mem log   [n]               tail N (default 20) lines from log.md
+  mem add-log <text>          append "<YYYY-MM-DD>  <text>" to log.md
+  mem lint                    run stale + orphans + links together
+  mem help                    this message
+
+Token-efficient retrieval rule:
+  Prefer `mem grep <term>` over `Read <file>` for fact lookups —
+  grep returns matching lines (~10s of tokens), Read returns whole files (~100s).
+EOF
+}
+
+list_md_files() {
+  # Print all memory markdown files, excluding bin/
+  find . -type f -name '*.md' -not -path './bin/*' | sort
+}
+
+cmd="${1:-help}"; shift || true
+
+case "$cmd" in
+  grep|g)
+    pat="${1:?usage: mem grep <pattern> [type]}"
+    sub="${2:-}"
+    target="${sub:+$sub}"
+    target="${target:-.}"
+    if command -v rg >/dev/null 2>&1; then
+      rg -n --no-heading --color=never -g '!bin' "$pat" "$target" 2>/dev/null || echo "(no matches)"
+    else
+      grep -RnE --include='*.md' --exclude-dir=bin "$pat" "$target" 2>/dev/null || echo "(no matches)"
+    fi
+    ;;
+
+  show|s)
+    name="${1:?usage: mem show <name>}"
+    f=$(find . -type f -name "*${name}*.md" -not -path './bin/*' | head -1)
+    if [[ -z "$f" ]]; then
+      echo "no file matching *${name}*.md" >&2
+      exit 1
+    fi
+    echo "── ${f#./} ──"
+    cat "$f"
+    ;;
+
+  ls|list)
+    sub="${1:-}"
+    target="${sub:-.}"
+    find "$target" -type f -name '*.md' -not -path './bin/*' 2>/dev/null \
+      | sort \
+      | while read -r f; do
+          desc=$(awk '/^description:/{sub(/^description:[[:space:]]*/,""); gsub(/^"|"$/,""); print; exit}' "$f")
+          printf "%-55s  %s\n" "${f#./}" "${desc:-(no description)}"
+        done
+    ;;
+
+  stale)
+    days="${1:-90}"
+    found=0
+    while IFS= read -r line; do
+      found=1; echo "$line"
+    done < <(find . -type f -name '*.md' -not -path './bin/*' -mtime +"$days" -printf '%TY-%Tm-%Td  %p\n' 2>/dev/null | sort)
+    [[ $found -eq 0 ]] && echo "(no files older than $days days)"
+    ;;
+
+  orphans)
+    declare -A linked
+    while IFS= read -r ref; do
+      linked["$(basename "$ref")"]=1
+    done < <(
+      list_md_files | xargs grep -ohE '\(([^)]+\.md)(#[^)]*)?\)' 2>/dev/null \
+        | sed -E 's/^\(//; s/\)$//; s/#.*$//' \
+        | xargs -I{} basename {}
+    )
+    found=0
+    list_md_files | while read -r f; do
+      base=$(basename "$f")
+      case "$base" in
+        MEMORY.md|README.md|INDEX.md|log.md) continue ;;
+      esac
+      if [[ -z "${linked[$base]:-}" ]]; then
+        echo "orphan: ${f#./}"
+        found=1
+      fi
+    done
+    ;;
+
+  links)
+    found=0
+    list_md_files | while read -r f; do
+      dir=$(dirname "$f")
+      grep -oE '\]\([^)]+\.md(#[^)]*)?\)' "$f" 2>/dev/null \
+        | sed -E 's/^\]\(//; s/\)$//' \
+        | while read -r link; do
+            target="${link%%#*}"
+            if [[ "$target" == /* ]]; then
+              full="$target"
+            else
+              full="$dir/$target"
+            fi
+            if [[ ! -f "$full" ]]; then
+              echo "broken: ${f#./} -> $link"
+            fi
+          done
+    done
+    ;;
+
+  log)
+    n="${1:-20}"
+    if [[ ! -f log.md ]]; then
+      echo "(no log.md yet — use 'mem add-log <text>' to start)"
+      exit 0
+    fi
+    tail -n "$n" log.md
+    ;;
+
+  add-log)
+    if [[ $# -eq 0 ]]; then
+      echo "usage: mem add-log <text>" >&2; exit 2
+    fi
+    msg="$*"
+    if [[ ! -f log.md ]]; then
+      printf '# Memory Log\n\nAppend-only chronological record. One line per event: `YYYY-MM-DD  <terse note>`. Newest at bottom. Use `mem add-log` — never edit by hand. Cap ~200 lines; archive overflow to `details/log_archive_YYYY.md`.\n\n' > log.md
+    fi
+    printf '%s  %s\n' "$(date +%Y-%m-%d)" "$msg" >> log.md
+    echo "logged: $(date +%Y-%m-%d)  $msg"
+    ;;
+
+  lint)
+    echo "── stale (>90d) ──"
+    "$0" stale 90
+    echo
+    echo "── orphans ──"
+    "$0" orphans || true
+    echo
+    echo "── broken links ──"
+    "$0" links || true
+    ;;
+
+  help|-h|--help|"")
+    usage
+    ;;
+
+  *)
+    echo "unknown subcommand: $cmd" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
