@@ -10,20 +10,47 @@ Every memory file under `template/` (and any file you add under your own `projec
 
 ```yaml
 ---
-name: <readable name>
-description: "<one-liner used by mem ls and by the agent's relevance check>"
-type: <project | feedback | reference>
+name: <file's basename without .md>
+description: <one-liner used by mem ls, by native recall, and by the agent's relevance check>
+metadata:
+  type: user | feedback | project | reference
 ---
 ```
 
-- **`name`**: human-readable. Doesn't need to match the filename.
+- **`name`**: the filename stem, verbatim. See "Why `name` is the filename stem" below — this is a deliberate choice, not the only possible one.
 - **`description`**: one line, ≤120 characters, written so the agent can decide relevance from the description alone. Avoid jargon the agent can't resolve from the L0 index.
-- **`type`**: one of `project`, `feedback`, `reference`. (We use only three types — the directory layout already encodes the rest.)
+- **`type`**, nested under `metadata`: one of `user`, `feedback`, `project`, `reference`. The directory layout encodes the rest.
+  - `user` — who the user is: role, expertise, standing preferences.
+  - `feedback` — guidance on how the agent should work. Include the *why*.
+  - `project` — ongoing work, goals, constraints not derivable from code or git history.
+  - `reference` — pointers to external resources, and deep dives too narrow for a manifest.
 
-Optional fields:
+Optional, also nested under `metadata`:
 
+- `title`: the human-readable name, when it differs from the stem and isn't already the body's H1.
 - `tags`: list of short snake_case or kebab-case tokens, used in `MEMORY.md` rows for triggered loading.
 - `originSessionId`: UUID of the session that produced the memory, useful when you want to trace claims back to a transcript. Safe to omit.
+
+### Why `name` is the filename stem
+
+Claude Code's native file-based memory reads this same frontmatter shape, and its convention is that
+bodies cross-reference each other as `[[name]]`. If `name` is a prose title, every `[[…]]` in the
+wiki dangles. Setting `name` to the filename stem makes links resolve by construction and keeps one
+identifier for a memory instead of three (filename, title, link target).
+
+The native docs suggest kebab-case slugs. **Snake_case stems are equally valid** — pick one and hold
+it. What matters is that `name`, the filename, and every `[[link]]` agree. Converting an existing
+wiki from one to the other means rewriting every link, which buys nothing.
+
+### Why `type` is nested under `metadata`
+
+The native contract nests it. Keeping the nesting means the same directory works whether it is read
+by `bin/mem`, by the agent following this doc, or by the harness's own memory loader — no translation
+layer, no second schema to maintain.
+
+**One deliberate deviation from native:** native memory is "one file, one fact". This system keeps
+multi-fact **manifests** at L1, because the tiering is the whole point — a manifest is what lets the
+agent load one file instead of thirty. Facts that are genuinely standalone still get their own file.
 
 ## The four file shapes
 
@@ -32,9 +59,12 @@ Optional fields:
 ```markdown
 ---
 name: <project>
-description: "<one-line elevator pitch for the project>"
-type: project
-tags: [tag1, tag2, ...]
+description: <one-line elevator pitch for the project>
+metadata:
+  type: project
+  tags:
+    - tag1
+    - tag2
 ---
 
 # <Project name>
@@ -63,9 +93,10 @@ Manifests are the most-loaded L1 files. Keep them ~30–60 lines. Push narrative
 
 ```markdown
 ---
-name: <rule name>
-description: "<what the rule says, one line>"
-type: feedback
+name: <rule_name>
+description: <what the rule says, one line>
+metadata:
+  type: feedback
 ---
 
 <the rule itself, one or two sentences, imperative voice>
@@ -82,9 +113,11 @@ The `Why` line lets the agent judge edge cases instead of mechanically following
 ```markdown
 ---
 name: <topic>
-description: "<what this connects, one line>"
-type: reference
-tags: [topic, ...]
+description: <what this connects, one line>
+metadata:
+  type: reference
+  tags:
+    - topic
 ---
 
 # <Topic>
@@ -100,9 +133,10 @@ Used when two or more projects reference the same data, the same source-of-truth
 
 ```markdown
 ---
-name: <specific detail>
-description: "<one-liner — usually too narrow to belong in a manifest>"
-type: project
+name: <specific_detail>
+description: <one-liner — usually too narrow to belong in a manifest>
+metadata:
+  type: reference
 ---
 
 # <Detail>
@@ -114,7 +148,9 @@ Linked from at least one manifest's "Deep dives" section. Never linked from `MEM
 
 ## A note on `reference/`
 
-Files under `reference/` are tiny pointer pages — a contact, a dashboard URL, a wiki link. Use the **feedback rule** shape but with `type: reference`. They appear in `MEMORY.md` for discoverability but bodies stay short.
+Files under `reference/` are tiny pointer pages — a contact, a dashboard URL, a wiki link. Use the **feedback rule** shape but with `metadata.type: reference`. They appear in `MEMORY.md` for discoverability but bodies stay short.
+
+`details/` files also carry `metadata.type: reference` — they are deep dives, not project state. The distinction is reach, not subject matter: a manifest is loaded on a trigger keyword, a detail only when a manifest points at it.
 
 ## Validation
 

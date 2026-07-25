@@ -84,7 +84,11 @@ case "$cmd" in
     while IFS= read -r ref; do
       linked["$(basename "$ref")"]=1
     done < <(
-      list_md_files | xargs grep -ohE '\(([^)]+\.md)(#[^)]*)?\)' 2>/dev/null \
+      # log.md is prose, not a link source: it is append-only narration that routinely
+      # names files in parentheses. Harvesting links from it silently marks a genuinely
+      # orphaned file as linked the moment it gets mentioned in a log entry.
+      list_md_files | grep -v '^\./log\.md$' \
+        | xargs grep -ohE '\(([^)]+\.md)(#[^)]*)?\)' 2>/dev/null \
         | sed -E 's/^\(//; s/\)$//; s/#.*$//' \
         | xargs -I{} basename {}
     )

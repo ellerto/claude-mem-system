@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""threads — board for thread-scoped Claude Code work.
+
+A *thread* is a topic worked to resolution: one `<root>/YYYYMMDD_<topic>/` folder with a
+`history.md` whose frontmatter carries `state: open | waiting | done`. The date in the folder
+name is the thread's first-start date and is never rewritten.
+
+    threads ls        open + waiting threads across all project roots, stalest first
+    threads waiting   only parked threads, oldest first
+    threads prune     drop session-env markers whose terminal is dead and older than 30d
+    threads whoami    the marker for the terminal this runs in
+
+Project roots are read from the table in ~/.claude/skills/session/SKILL.md — that table is the
+single source of truth; this script never duplicates the list.
+
+Folders predating the thread model have no `state:` in their frontmatter. They are classified
+`legacy` and stay off the board — no migration needed.
+"""
+
+import glob
+import json
+import os
+import re
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+SKILL = os.path.join(HOME, ".claude", "skills", "session", "SKILL.md")
+ENV_DIR = os.path.join(HOME, ".claude", "session-env")
+PRUNE_AGE_DAYS = 30
+
+ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`")
+FM_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$")
+
+
+# --- project roots -----------------------------------------------------------------
+
+def project_roots():
+    """[(name, root)] parsed from the SKILL.md projects table."""
+    out = []
+    try:
+        with open(SKILL, encoding="utf-8") as f:
+            for line in f:
+                m = ROW.match(line)
+                if m and os.path.isabs(m.group(2)):
+                    out.append((m.group(1), os.path.normpath(os.path.expanduser(m.group(2)))))
+    except OSError:
+        pass
+    return out
+
+
+# --- thread discovery --------------------------------------------------------------
+
+def read_frontmatter(path):
+    """Flat `key: value` frontmatter. Returns {} when absent."""
+    fm = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.readline().rstrip("\n") != "---":
+                return fm
+            for line in f:
+                line = line.rstrip("\n")
+                if line.strip() == "---":
+                    break
+                m = FM_KEY.match(line)
+                if m:
+                    fm[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return fm
+
+
+def days_since(datestr, fallback_path):
+    for fmt in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            return int((time.time() - time.mktime(time.strptime(datestr, fmt))) / 86400)
+        except (ValueError, TypeError):
+            continue
+    try:
+        return int((time.time() - os.path.getmtime(fallback_path)) / 86400)
+    except OSError:
+        return 0
+
+
+def discover():
+    """All threads under every project root, deduped by path."""
+    seen, threads = set(), []
+    for name, root in project_roots():
+        for pattern in ("2*_*/history.md", "*/2*_*/history.md"):
+            for hp in glob.glob(os.path.join(root, pattern)):
+                hp = os.path.normpath(hp)
+                if hp in seen:
+                    continue
+                seen.add(hp)
+                fm = read_frontmatter(hp)
+                folder = os.path.basename(os.path.dirname(hp))
+                threads.append({
+                    "project": fm.get("project") or name,
+                    "topic": fm.get("topic") or folder.split("_", 1)[-1],
+                    # no `state:` key at all = pre-thread-model folder; not board material
+                    "state": fm.get("state") or "legacy",
+                    "waiting_on": fm.get("waiting_on", ""),
+                    "idle": days_since(fm.get("updated") or fm.get("date"), hp),
+                    "dir": os.path.dirname(hp),
+                })
+    return threads
+
+
+def show(threads, empty_msg):
+    if not threads:
+        print(empty_msg)
+        return
+    w_p = max(7, max(len(t["project"]) for t in threads))
+    w_t = max(5, max(len(t["topic"]) for t in threads))
+    print("%-*s  %-*s  %-8s %5s  %s" % (w_p, "PROJECT", w_t, "TOPIC", "STATE", "IDLE", "WAITING ON"))
+    for t in threads:
+        print("%-*s  %-*s  %-8s %4dd  %s" % (
+            w_p, t["project"], w_t, t["topic"], t["state"], t["idle"], t["waiting_on"]))
+
+
+# --- terminal markers --------------------------------------------------------------
+
+def load_marker(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) else None
+    except Exception:
+        return None
+
+
+def stat_fields(pid):
+    """/proc/<pid>/stat from field 3 onward — field N is fields[N-3]."""
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
+            data = f.read()
+        return data[data.rindex(")") + 2:].split()
+    except Exception:
+        return None
+
+
+def ppid_of(pid):
+    f = stat_fields(pid)                       # field 4
+    return int(f[1]) if f else None
+
+
+def proc_start_epoch(pid):
+    """When this pid started, as a unix timestamp. Guards against PID reuse."""
+    f = stat_fields(pid)                       # field 22 = starttime, ticks since boot
+    if not f:
+        return None
+    try:
+        with open("/proc/stat", encoding="utf-8") as fh:
+            btime = next(int(l.split()[1]) for l in fh if l.startswith("btime "))
+        return btime + int(f[19]) / os.sysconf("SC_CLK_TCK")
+    except Exception:
+        return None
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def resolve_marker():
+    """Same resolution order as the Stop hook: session id, then the PID chain."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid:
+        m = load_marker(os.path.join(ENV_DIR, sid, "thread.json"))
+        if m:
+            return m
+    by_pid = {}
+    for p in glob.glob(os.path.join(ENV_DIR, "*", "thread.json")):
+        m = load_marker(p)
+        try:
+            cp = int(m.get("claude_pid"))
+        except Exception:
+            continue
+        mt = os.path.getmtime(p) if os.path.exists(p) else 0
+        if cp not in by_pid or mt > by_pid[cp][0]:
+            by_pid[cp] = (mt, m)
+    pid = os.getpid()
+    for _ in range(6):
+        pid = ppid_of(pid)
+        if not pid or pid <= 1:
+            break
+        if pid in by_pid:
+            mtime, m = by_pid[pid]
+            started = proc_start_epoch(pid)
+            # a marker older than the process belongs to a dead owner of a recycled pid
+            if started is None or mtime >= started:
+                return m
+    return None
+
+
+# --- subcommands -------------------------------------------------------------------
+
+def cmd_ls():
+    live = [t for t in discover() if t["state"] in ("open", "waiting")]
+    live.sort(key=lambda t: (-t["idle"], t["project"]))
+    show(live, "No open or waiting threads.")
+
+
+def cmd_waiting():
+    parked = [t for t in discover() if t["state"] == "waiting"]
+    parked.sort(key=lambda t: -t["idle"])
+    show(parked, "Nothing parked.")
+
+
+def cmd_prune():
+    cutoff = time.time() - PRUNE_AGE_DAYS * 86400
+    removed = 0
+    for p in glob.glob(os.path.join(ENV_DIR, "*", "thread.json")):
+        m = load_marker(p)
+        if not m or alive(m.get("claude_pid")):
+            continue
+        try:
+            if os.path.getmtime(p) > cutoff:
+                continue
+            os.unlink(p)
+            removed += 1
+        except OSError:
+            pass
+    print("threads prune: removed %d stale marker(s)." % removed)
+
+
+def cmd_whoami():
+    m = resolve_marker()
+    if not m:
+        print("No thread marker for this terminal. Run /session <project> <topic>.")
+        return 1
+    print(json.dumps(m, indent=2))
+    return 0
+
+
+def main(argv):
+    cmds = {"ls": cmd_ls, "waiting": cmd_waiting, "prune": cmd_prune, "whoami": cmd_whoami}
+    cmd = argv[1] if len(argv) > 1 else "ls"
+    if cmd in ("-h", "--help", "help") or cmd not in cmds:
+        print(__doc__.strip())
+        return 0 if cmd in ("-h", "--help", "help") else 2
+    return cmds[cmd]() or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

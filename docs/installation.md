@@ -66,10 +66,14 @@ Open `~/.claude/skills/session/SKILL.md` and edit the **Projects** table to list
 ## 5. Wire the Stop hook
 
 ```bash
-mkdir -p ~/.claude/hooks ~/.claude/session-env
+mkdir -p ~/.claude/hooks ~/.claude/session-env ~/.claude/bin
 cp claude-code/hooks/append_session_history.sh ~/.claude/hooks/
-chmod +x ~/.claude/hooks/append_session_history.sh
+cp bin/threads ~/.claude/bin/
+chmod +x ~/.claude/hooks/append_session_history.sh ~/.claude/bin/threads
 ```
+
+`threads` is the board (`ls`, `waiting`, `prune`, `whoami`). It reads project roots straight out of
+`~/.claude/skills/session/SKILL.md`, so there is nothing extra to configure.
 
 Then merge the `hooks` block from `claude-code/settings.example.json` into your existing `~/.claude/settings.json`. The example block looks like:
 
@@ -102,8 +106,8 @@ Replace the absolute path with your own. **Do not** overwrite `settings.json` �
 The skill will:
 
 - create `<project_root>/<YYYYMMDD>_bootstrap/`,
-- seed `history.md`,
-- write `~/.claude/session-env/current.json`,
+- seed `history.md` with `state: open`,
+- write `~/.claude/session-env/<session-id>/thread.json`,
 - read `projects/<project>.md` (creating it on the fly if absent),
 - read all `feedback/*.md`,
 - ask you what the goal of the session is.
@@ -121,6 +125,7 @@ The `feedback/memory_lint.md` rule that ships in `template/` makes this cadence 
 ## Troubleshooting
 
 - **`mem ls` shows nothing** → you're outside `$MEM`. Either `cd $MEM` or set `MEM_DIR=$MEM` in your shell.
-- **Stop hook doesn't append** → check that `~/.claude/session-env/current.json` exists *and* that `history_path` inside it points at a real file. The hook silently no-ops in either failure case.
+- **Stop hook doesn't append** → run `threads whoami`. If it reports no marker, the `/session` skill never registered one; if it prints a marker, check that `history_path` inside it points at a real file. The hook silently no-ops in either failure case.
+- **Two terminals writing to one `history.md`** → you are on the old single-`current.json` marker. Delete `~/.claude/session-env/current.json` and re-copy both the skill and the hook; the current pair uses one marker per terminal.
 - **`/session` skill doesn't run** → confirm the file is at `~/.claude/skills/session/SKILL.md` (not `~/.claude/skills/SKILL.md` or similar) and restart your Claude Code session.
 - **`mem orphans` reports your `MEMORY.md`** → it shouldn't; if it does, the helper has been invoked from the wrong directory. `cd` to the memory root and try again.
