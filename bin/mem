@@ -76,7 +76,11 @@ case "$cmd" in
     while IFS= read -r line; do
       found=1; echo "$line"
     done < <(find . -type f -name '*.md' -not -path './bin/*' -mtime +"$days" -printf '%TY-%Tm-%Td  %p\n' 2>/dev/null | sort)
-    [[ $found -eq 0 ]] && echo "(no files older than $days days)"
+    # NB: must not end the branch on a bare `[[ ]] && ...` — under `set -e` that returns 1
+    # whenever files WERE found, which aborts any caller (this is what broke `lint`).
+    if [[ $found -eq 0 ]]; then
+      echo "(no files older than $days days)"
+    fi
     ;;
 
   orphans)
@@ -148,7 +152,7 @@ case "$cmd" in
 
   lint)
     echo "── stale (>90d) ──"
-    "$0" stale 90
+    "$0" stale 90 || true
     echo
     echo "── orphans ──"
     "$0" orphans || true

@@ -24,6 +24,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   Parses project roots out of `SKILL.md` so that table stays the single source of truth.
 
 ### Fixed
+- **`bin/mem lint` stopped after its first section whenever anything was stale.** `mem stale` ended
+  its branch on a bare `[[ $found -eq 0 ]] && echo ...`, which under `set -e` returns 1 exactly when
+  files *were* found, and `lint` called it without `|| true`. The orphans and broken-links checks
+  were therefore skipped precisely when the corpus needed attention. Both sides fixed.
 - **`bin/mem orphans` false negative.** Link targets were harvested from every `.md` including
   `log.md`. Because log entries routinely name files in parentheses, simply *logging about* an
   orphaned file marked it "linked" and hid it from the report. `log.md` is now excluded from the
