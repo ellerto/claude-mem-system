@@ -5,6 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Changed — load less context (2026-12-06)
+- `/session` step 6 reads the project manifest and the tail of the prior `history.md` only. A
+  `feedback/*.md` rule opens only when its one-line hook in `MEMORY.md` matches the task.
+- New hook `thread_context_on_start.py` (`SessionStart`, resume/clear/compact) re-injects the active
+  thread in at most 1500 characters.
+- New hook `log_memory_reads.py` (`PostToolUse`, `Read`) logs memory reads, so unused rules can be retired.
+- `settings.example.json` now includes both hooks and `autoMemoryDirectory`, which makes every
+  working folder load the same memory.
+
+### Added — `mem size`, and `[[name]]` links count as links (2026-12-06)
+- `mem size` reports `MEMORY.md` bytes and lines. It warns above 15 KB or 180 lines
+  (`MEM_L0_MAX_BYTES`, `MEM_L0_MAX_LINES`). Claude Code loads only the first 200 lines or 25 KB of
+  `MEMORY.md`, so text past that cap silently drops out of every session. `mem lint` runs it first.
+- `mem orphans` accepts `[[name]]` wikilinks (name = file stem) as well as `(path.md)` links. In one
+  real index, switching to `[[name]]` cut the size from 19.5 KB to 14.0 KB.
+- `mem links` reports a `[[name]]` in `MEMORY.md` or `INDEX.md` that matches no file. Elsewhere an
+  unmatched `[[name]]` can mark a memory still to be written, so it is not reported.
+
+### Fixed — `mem grep` could report a failed search as "no matches" (2026-12-01)
+- Leading flags (`-i`, `-w`, `-F`) now pass through. Before, `mem grep -i X dir` made `-i` the
+  pattern and `X` the folder; it worked only by accident, and `-E` broke it.
+- A search error (exit 2) now prints `search FAILED` and exits 2 instead of `(no matches)`.
+- A pattern containing `\|` gets a note: the pattern is a regex, so alternation is `a|b`.
+- `-e` and `--` protect patterns and folders that start with `-`.
+
 ### Changed — the working unit is a **thread**, not a session
 - **`claude-code/skills/session/SKILL.md`** rewritten around threads: a topic worked to resolution,
   which may span days and may sit parked. `/session <topic>` now **resumes** an existing

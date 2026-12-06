@@ -11,15 +11,21 @@ usage() {
   cat <<'EOF'
 mem — memory wiki helper
 
-  mem grep <pattern> [type]   ripgrep memory; type ∈ {projects,shared,feedback,details}
+  mem grep [-flags] <pattern> [type]
+                              ripgrep memory; type ∈ {projects,shared,feedback,details}
+                              pattern is a regex: alternation is a|b (NOT a\|b);
+                              leading flags pass through (e.g. -i, -w, -F)
   mem show <name>             cat first file matching *<name>*.md (excluding bin/)
   mem ls   [type]             list memories with their description from frontmatter
   mem stale [days]            files mtime > N days (default 90)
   mem orphans                 files not linked from any other memory file
-  mem links                   broken markdown cross-links
+                              (a link is (path.md) or [[name]], name = file stem)
+  mem links                   broken markdown cross-links, plus [[name]] links in
+                              MEMORY.md / INDEX.md that match no file
+  mem size                    MEMORY.md bytes + lines vs the always-loaded budget
   mem log   [n]               tail N (default 20) lines from log.md
   mem add-log <text>          append "<YYYY-MM-DD>  <text>" to log.md
-  mem lint                    run stale + orphans + links together
+  mem lint                    run size + stale + orphans + links together
   mem help                    this message
 
 Token-efficient retrieval rule:
@@ -37,15 +43,24 @@ cmd="${1:-help}"; shift || true
 
 case "$cmd" in
   grep|g)
-    pat="${1:?usage: mem grep <pattern> [type]}"
-    sub="${2:-}"
-    target="${sub:+$sub}"
-    target="${target:-.}"
+    # Leading flags (-i, -w, -F ...) pass through. Before this, `mem grep -i X dir` made
+    # "-i" the pattern and X the folder, and any search error printed "(no matches)",
+    # so a broken query looked exactly like an empty memory.
+    flags=(); rc=0
+    while [ $# -gt 0 ] && [ "${1#-}" != "$1" ]; do flags+=("$1"); shift; done
+    pat="${1:?usage: mem grep [-flags] <pattern> [type]}"
+    target="${2:-.}"
+    case "$pat" in *'\|'*)
+      echo "mem grep: note - '\|' matches a literal '|'; for alternation write a|b" >&2 ;; esac
     if command -v rg >/dev/null 2>&1; then
-      rg -n --no-heading --color=never -g '!bin' "$pat" "$target" 2>/dev/null || echo "(no matches)"
+      rg -n --no-heading --color=never -g '!bin' "${flags[@]}" -e "$pat" -- "$target" || rc=$?
     else
-      grep -RnE --include='*.md' --exclude-dir=bin "$pat" "$target" 2>/dev/null || echo "(no matches)"
+      grep -RnE --include='*.md' --exclude-dir=bin "${flags[@]}" -e "$pat" -- "$target" || rc=$?
     fi
+    # rc: 1 = no match; 2 = the search itself failed - never report that as "no matches"
+    [ "$rc" = 1 ] && echo "(no matches)"
+    [ "$rc" = 2 ] && { echo "mem grep: search FAILED - fix the query; this is not 'no matches'" >&2; exit 2; }
+    true   # rc 141 (reader such as head closed the pipe) is not an error
     ;;
 
   show|s)
@@ -95,6 +110,11 @@ case "$cmd" in
         | xargs grep -ohE '\(([^)]+\.md)(#[^)]*)?\)' 2>/dev/null \
         | sed -E 's/^\(//; s/\)$//; s/#.*$//' \
         | xargs -I{} basename {}
+      # [[name]] wikilinks (Claude Code auto-memory style): name == file stem.
+      # Only plain identifiers count, so a bash [[ $x -eq 0 ]] in a code block is ignored.
+      list_md_files | grep -v '^\./log\.md$' \
+        | xargs grep -ohE '\[\[[A-Za-z0-9_.-]+\]\]' 2>/dev/null \
+        | sed -E 's/^\[\[//; s/\]\]$/.md/'
     )
     found=0
     list_md_files | while read -r f; do
@@ -127,6 +147,30 @@ case "$cmd" in
             fi
           done
     done
+    # The index files must resolve exactly; elsewhere an unmatched [[name]] may mark a
+    # memory still to be written, so it is not reported.
+    for idx in MEMORY.md INDEX.md; do
+      [[ -f "$idx" ]] || continue
+      grep -oE '\[\[[A-Za-z0-9_.-]+\]\]' "$idx" | sed -E 's/^\[\[//; s/\]\]$//' | sort -u \
+        | while read -r name; do
+            if [[ -z "$(find . -type f -name "$name.md" -not -path './bin/*' -print -quit)" ]]; then
+              echo "broken: $idx -> [[$name]]"
+            fi
+          done
+    done
+    ;;
+
+  size)
+    # MEMORY.md is loaded into every session. Claude Code loads only its first 200 lines
+    # or 25 KB, so anything past that is silently dropped. Warn well before the cap.
+    max_bytes="${MEM_L0_MAX_BYTES:-15360}"; max_lines="${MEM_L0_MAX_LINES:-180}"
+    if [[ -f MEMORY.md ]]; then
+      b=$(wc -c < MEMORY.md); l=$(wc -l < MEMORY.md)
+      echo "MEMORY.md: $b bytes, $l lines (warn above $max_bytes bytes / $max_lines lines; load cap 25600 / 200)"
+      if (( b > max_bytes || l > max_lines )); then
+        echo "WARN: MEMORY.md over budget: move detail to the L1 manifests"
+      fi
+    fi
     ;;
 
   log)
@@ -151,6 +195,9 @@ case "$cmd" in
     ;;
 
   lint)
+    echo "── size (always-loaded index) ──"
+    "$0" size || true
+    echo
     echo "── stale (>90d) ──"
     "$0" stale 90 || true
     echo

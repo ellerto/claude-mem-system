@@ -16,8 +16,10 @@ Borrowing TurboQuant's framing: *compress to essentials, decode on demand*. The 
 |---|---|---|---|
 | **L0** — `MEMORY.md` | One-line pointer index for every L1 entry, plus the retrieval-discipline rules. | Always — every turn. | ~50 lines, ~3–5 KB |
 | **L0.5** — `INDEX.md`, `log.md` | Cross-cutting topic map; append-only event log. | When the question spans projects (`INDEX.md`) or asks "what did I work on lately" (`log.md`). | Each ~1–3 KB |
-| **L1** — `projects/<name>.md`, `shared/*.md`, `feedback/*.md`, `reference/*.md` | Per-project manifests, cross-project knowledge, behavioural rules, small pointer pages. | When a project is named, or when starting actual work (`feedback/*`). | ~30–60 lines each |
+| **L1** — `projects/<name>.md`, `shared/*.md`, `feedback/*.md`, `reference/*.md` | Per-project manifests, cross-project knowledge, behavioural rules, small pointer pages. | When a project is named, or, for `feedback/*`, when a rule's one-line hook in `MEMORY.md` matches the task. | ~30–60 lines each |
 | **L2** — `details/*.md` | Deep technical dives, post-mortems, narrative session histories. | Only when a manifest's "Deep dives" section explicitly points at the file. | Larger; not bounded |
+
+Claude Code loads only the first 200 lines or 25 KB of `MEMORY.md`; anything past that silently drops out. Keep L0 well under the cap: `mem size` reports bytes and lines and warns at 15 KB or 180 lines. Use `[[name]]` links in the index; they are shorter than `[name](path.md)`.
 
 The boundary between tiers is *who's allowed to load it*, not *how much it weighs*. L2 files can be small; they're still L2 if no manifest links them. L1 files can be longer than L0; they're still L1 if `MEMORY.md` lists them.
 

@@ -161,10 +161,12 @@ Dead `claude_pid` → the marker is stale, just take over.
 
 ### 6. Load memory for the project
 
-Read (in this order, in parallel where possible):
-1. `<memory-root>/projects/<project>.md` — L1 manifest
-2. `<memory-root>/feedback/*.md` — behavioral rules
-3. The project root's own `history.md` if present — prior thread continuity
+Load as little as possible: every file read here stays in the context window for the whole thread.
+
+1. Read `<memory-root>/projects/<project>.md` — the L1 manifest.
+2. Read the last ~40 lines of the project root's `history.md`, if present (`tail -n 40`), not the whole file.
+3. Do NOT read `feedback/*.md` in bulk. `MEMORY.md` (already loaded) lists every rule with a one-line
+   hook. Open a rule file only when its hook matches the task, or when the manifest names it.
 
 Do NOT load `details/*` unless the manifest tells you a specific deep-dive matches the task.
 
@@ -187,7 +189,7 @@ Reply to the user with exactly this shape (no extra narration):
 Thread ready.
 • Project: <project>
 • Dir: <thread_dir>   (<new | resumed, first started YYYY-MM-DD>)
-• Memory loaded: <project_manifest> + <N feedback files>
+• Memory loaded: <project_manifest> + <N rule files opened, and why>
 • History: <history_path>
 • Also open: <N other open/waiting threads — `threads ls`>
 

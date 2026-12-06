@@ -3,6 +3,8 @@
 Tiered memory — **always-loaded index only**. Load deeper tiers on demand.
 System: [README.md](./README.md) · Topic map: [INDEX.md](./INDEX.md) · Log: [log.md](./log.md)
 
+Index links: prefer `[[name]]` (name = file stem); it is shorter than `[name](path.md)`. Keep this file under 15 KB (`bash bin/mem size`).
+
 ## Retrieval discipline (token efficiency)
 
 1. **Fact lookup → grep, not Read.** `bash bin/mem grep <pattern>` returns matching lines; Read returns whole files (10–100× more tokens).

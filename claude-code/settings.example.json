@@ -1,5 +1,5 @@
 {
-  "_comment": "Minimal example. Merge the 'hooks' block into your own ~/.claude/settings.json; do not overwrite the file. Replace the absolute path with your own.",
+  "_comment": "Minimal example. Merge the 'hooks' block and 'autoMemoryDirectory' into your own ~/.claude/settings.json; do not overwrite the file. Replace /home/<you> and <key> with your own. autoMemoryDirectory makes every working folder load the same memory.",
   "hooks": {
     "Stop": [
       {
@@ -11,6 +11,31 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "^(resume|clear|compact)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/<you>/.claude/hooks/thread_context_on_start.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^Read$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/<you>/.claude/hooks/log_memory_reads.py",
+            "timeout": 5
+          }
+        ]
+      }
     ]
-  }
+  },
+  "autoMemoryDirectory": "~/.claude/projects/<key>/memory"
 }

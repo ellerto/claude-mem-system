@@ -52,11 +52,29 @@ What it does, in order:
 4. **Create the thread folder** at `<project_root>/<YYYYMMDD>_<topic>/` (when nothing was resumed) and seed `history.md` with `project`, `topic`, `date`, `updated`, `state`, `waiting_on` plus a `## Goal` and `## Timeline` outline. Compute the date with `date +%Y%m%d` *now* — never reuse one from memory.
 5. **Check for a live co-writer** on the same thread and warn rather than silently co-writing.
 6. **Register the per-terminal marker** at `~/.claude/session-env/<session-id>/thread.json`.
-7. **Lazy-load memory**: read `projects/<project>.md`, all `feedback/*.md`, and the project root's prior `history.md` in parallel. *Do not* speculatively load `details/*`.
+7. **Lazy-load memory**: read `projects/<project>.md` and the tail of the project root's prior `history.md`. Open a `feedback/*.md` rule only when its one-line hook in `MEMORY.md` matches the task. *Do not* speculatively load `details/*`.
 8. **Update the project-root history log** with a one-line pointer — new threads only.
 9. **Return a compact context packet** (project, dir, what loaded, other open threads) and ask for the thread's goal.
 
 The skill is the place where lazy loading actually happens. If you skip the skill, you have to manage L1 loads by hand — workable, but tedious.
+
+## The `SessionStart` hook: `thread_context_on_start.py`
+
+Source: `claude-code/hooks/thread_context_on_start.py`. Event `SessionStart`, matcher `^(resume|clear|compact)$`.
+
+After `/clear`, a resume or a compaction, the model has lost the thread it was working on. The hook finds the terminal's `thread.json` marker (by session id, else by the parent process chain) and injects a short block: thread folder, `state`, `waiting_on`, and the last Timeline lines of `history.md`. The block is at most 1500 characters, so it keeps the loaded context small. Any failure exits 0 with no output, and the history file is read with a timeout so a dead network mount cannot hang session start.
+
+## The `PostToolUse` hook: `log_memory_reads.py`
+
+Source: `claude-code/hooks/log_memory_reads.py`. Event `PostToolUse`, matcher `^Read$`.
+
+It appends one TSV line per memory file read to `~/.claude/logs/memory-reads.tsv` and prints nothing, so it adds no context. The log shows which rules and manifests are used. Use it to merge or retire the unused ones and keep the always-loaded index small:
+
+```bash
+cut -f3 ~/.claude/logs/memory-reads.tsv | sort | uniq -c | sort -rn
+```
+
+It sees only the `Read` tool. Files read through Bash (`cat`, `mem show`) are not counted.
 
 ## Thread state
 

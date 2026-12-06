@@ -42,6 +42,8 @@ claude-mem-system/
 ├── claude-code/         harness integration
 │   ├── skills/session/SKILL.md
 │   ├── hooks/append_session_history.sh
+│   ├── hooks/thread_context_on_start.py
+│   ├── hooks/log_memory_reads.py
 │   └── settings.example.json
 └── examples/example-project.md
 ```
@@ -65,9 +67,9 @@ chmod +x "$MEM"/bin/mem
 # 4. Wire the Claude Code harness (optional but recommended).
 mkdir -p ~/.claude/skills/session ~/.claude/hooks
 cp claude-code/skills/session/SKILL.md ~/.claude/skills/session/SKILL.md
-cp claude-code/hooks/append_session_history.sh ~/.claude/hooks/
-chmod +x ~/.claude/hooks/append_session_history.sh
-# Then merge the "hooks" block from claude-code/settings.example.json into
+cp claude-code/hooks/append_session_history.sh claude-code/hooks/thread_context_on_start.py claude-code/hooks/log_memory_reads.py ~/.claude/hooks/
+chmod +x ~/.claude/hooks/*.sh ~/.claude/hooks/*.py
+# Then merge the "hooks" block and "autoMemoryDirectory" from claude-code/settings.example.json into
 # your ~/.claude/settings.json.
 
 # 5. Start your first session.

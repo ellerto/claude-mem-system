@@ -68,14 +68,15 @@ Open `~/.claude/skills/session/SKILL.md` and edit the **Projects** table to list
 ```bash
 mkdir -p ~/.claude/hooks ~/.claude/session-env ~/.claude/bin
 cp claude-code/hooks/append_session_history.sh ~/.claude/hooks/
+cp claude-code/hooks/thread_context_on_start.py claude-code/hooks/log_memory_reads.py ~/.claude/hooks/
 cp bin/threads ~/.claude/bin/
-chmod +x ~/.claude/hooks/append_session_history.sh ~/.claude/bin/threads
+chmod +x ~/.claude/hooks/append_session_history.sh ~/.claude/hooks/thread_context_on_start.py ~/.claude/hooks/log_memory_reads.py ~/.claude/bin/threads
 ```
 
 `threads` is the board (`ls`, `waiting`, `prune`, `whoami`). It reads project roots straight out of
 `~/.claude/skills/session/SKILL.md`, so there is nothing extra to configure.
 
-Then merge the `hooks` block from `claude-code/settings.example.json` into your existing `~/.claude/settings.json`. The example block looks like:
+Then merge the `hooks` block and the `autoMemoryDirectory` setting from `claude-code/settings.example.json` into your existing `~/.claude/settings.json`. The example looks like:
 
 ```json
 {
@@ -90,12 +91,39 @@ Then merge the `hooks` block from `claude-code/settings.example.json` into your 
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "^(resume|clear|compact)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/<you>/.claude/hooks/thread_context_on_start.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^Read$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /home/<you>/.claude/hooks/log_memory_reads.py",
+            "timeout": 5
+          }
+        ]
+      }
     ]
-  }
+  },
+  "autoMemoryDirectory": "~/.claude/projects/<key>/memory"
 }
 ```
 
-Replace the absolute path with your own. **Do not** overwrite `settings.json` — merge.
+`autoMemoryDirectory` points Claude Code at one memory folder. Without it, Claude Code keys memory by git root or launch folder, so a session started in another folder shows an empty memory. Replace `<key>` with your project key.
+
+Replace `/home/<you>` with your own home path. **Do not** overwrite `settings.json` — merge.
 
 ## 6. Start your first session
 
@@ -109,7 +137,8 @@ The skill will:
 - seed `history.md` with `state: open`,
 - write `~/.claude/session-env/<session-id>/thread.json`,
 - read `projects/<project>.md` (creating it on the fly if absent),
-- read all `feedback/*.md`,
+- read the tail of the project's prior `history.md`,
+- open `feedback/*.md` rules only when their `MEMORY.md` hook line matches the task,
 - ask you what the goal of the session is.
 
 After the first session, the `history.md` should have a `- HH:MM — turn end` line appended for every turn — that confirms the hook is wired correctly.
